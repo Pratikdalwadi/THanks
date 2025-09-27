@@ -57,7 +57,7 @@ const BoundingBoxOverlay = ({ regions, documentDimensions, highlightedRegion, on
   };
 
   return (
-    <div className="absolute inset-0 pointer-events-none">
+    <div className="absolute inset-0 pointer-events-none overflow-hidden">
       {regions.map((region) => (
         <div
           key={region.id}
@@ -72,11 +72,11 @@ const BoundingBoxOverlay = ({ regions, documentDimensions, highlightedRegion, on
             ...getRegionStyle(region),
           }}
           onClick={() => onRegionClick?.(region.id, region.type)}
-          title={`${region.type}: ${region.content.substring(0, 100)}${region.content.length > 100 ? '...' : ''} (${Math.round((region.confidence || 0) * 100)}%)`}
+          title={`${region.type}: ${region.content?.substring(0, 100)}${(region.content?.length || 0) > 100 ? '...' : ''} (${Math.round((region.confidence || 0) * 100)}%)`}
           data-testid={`overlay-${region.type}-${region.id}`}
         >
           {/* Region type indicator */}
-          <div className="absolute top-0 left-0 bg-blue-600 text-white text-xs px-1 py-0.5 rounded-br opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="absolute top-0 left-0 bg-blue-600 text-white text-xs px-1 py-0.5 rounded-br opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
             {region.type} {region.confidence && `(${Math.round(region.confidence * 100)}%)`}
           </div>
         </div>
@@ -559,58 +559,78 @@ export default function DocumentPreview() {
           {/* Document Display */}
           <div className="flex-1 overflow-auto bg-gray-100 p-4 relative" data-testid="document-viewer">
             {document.mimeType === 'application/pdf' ? (
-              <div style={{ height: 'calc(100vh - 12rem)' }} className="relative">
+              <div style={{ height: 'calc(100vh - 12rem)' }} className="relative pdf-viewer-container">
                 <Viewer
                   fileUrl={getDocumentUrl(document)}
                   plugins={[pageNavigationPluginInstance]}
                 />
                 
-                {/* Bounding Box Overlay for PDF */}
+                {/* Bounding Box Overlay for PDF - Using CSS to target PDF page content */}
                 {showBoundingBoxes && latestJob?.status === 'completed' && (
-                  <div className="absolute inset-0 pointer-events-none">
-                    <BoundingBoxOverlay 
-                      regions={extractRegionsForOverlay()}
-                      documentDimensions={getDocumentDimensions()}
-                      highlightedRegion={highlightedRegion}
-                      onRegionClick={(regionId, regionType) => {
-                        setHighlightedRegion({ id: regionId, type: regionType });
-                        toast({
-                          title: "Region selected",
-                          description: `Highlighted ${regionType} region`,
-                        });
-                      }}
-                    />
-                  </div>
+                  <>
+                    <style>{`
+                      .pdf-viewer-container .rpv-core__page-layer {
+                        position: relative !important;
+                      }
+                      .pdf-bounding-box-overlay {
+                        position: absolute !important;
+                        top: 0 !important;
+                        left: 0 !important;
+                        width: 100% !important;
+                        height: 100% !important;
+                        pointer-events: none !important;
+                        z-index: 10 !important;
+                      }
+                    `}</style>
+                    <div className="absolute inset-0 pointer-events-none z-10">
+                      <BoundingBoxOverlay 
+                        regions={extractRegionsForOverlay()}
+                        documentDimensions={getDocumentDimensions()}
+                        highlightedRegion={highlightedRegion}
+                        onRegionClick={(regionId, regionType) => {
+                          setHighlightedRegion({ id: regionId, type: regionType });
+                          toast({
+                            title: "Region selected",
+                            description: `Highlighted ${regionType} region`,
+                          });
+                        }}
+                      />
+                    </div>
+                  </>
                 )}
               </div>
             ) : (
-              <div className="flex items-center justify-center h-full relative">
-                <img
-                  src={getDocumentUrl(document)}
-                  alt={document.originalName}
-                  className="max-w-full max-h-full object-contain"
-                  data-testid="image-document"
-                  onLoad={(e) => {
-                    const img = e.target as HTMLImageElement;
-                    setDocumentDimensions({ width: img.naturalWidth, height: img.naturalHeight });
-                  }}
-                />
-                
-                {/* Bounding Box Overlay for Images */}
-                {showBoundingBoxes && latestJob?.status === 'completed' && (
-                  <BoundingBoxOverlay 
-                    regions={extractRegionsForOverlay()}
-                    documentDimensions={documentDimensions}
-                    highlightedRegion={highlightedRegion}
-                    onRegionClick={(regionId, regionType) => {
-                      setHighlightedRegion({ id: regionId, type: regionType });
-                      toast({
-                        title: "Region selected",
-                        description: `Highlighted ${regionType} region`,
-                      });
+              <div className="flex items-center justify-center h-full relative image-viewer-container">
+                <div className="relative inline-block">
+                  <img
+                    src={getDocumentUrl(document)}
+                    alt={document.originalName}
+                    className="max-w-full max-h-full object-contain"
+                    data-testid="image-document"
+                    onLoad={(e) => {
+                      const img = e.target as HTMLImageElement;
+                      setDocumentDimensions({ width: img.naturalWidth, height: img.naturalHeight });
                     }}
                   />
-                )}
+                  
+                  {/* Bounding Box Overlay for Images - positioned directly over the image */}
+                  {showBoundingBoxes && latestJob?.status === 'completed' && (
+                    <div className="absolute inset-0">
+                      <BoundingBoxOverlay 
+                        regions={extractRegionsForOverlay()}
+                        documentDimensions={documentDimensions}
+                        highlightedRegion={highlightedRegion}
+                        onRegionClick={(regionId, regionType) => {
+                          setHighlightedRegion({ id: regionId, type: regionType });
+                          toast({
+                            title: "Region selected",
+                            description: `Highlighted ${regionType} region`,
+                          });
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
