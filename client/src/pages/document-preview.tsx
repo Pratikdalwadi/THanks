@@ -16,8 +16,74 @@ import DOMPurify from 'dompurify';
 import BoundingBoxViewer from "@/components/bounding-box-viewer";
 import VisualGroundingInterface from "@/components/visual-grounding-interface";
 import PerfectExtractionDashboard from "@/components/perfect-extraction-dashboard";
+import ExtractionResults from "@/components/extraction-results";
 import '@react-pdf-viewer/core/lib/styles/index.css';
 import '@react-pdf-viewer/page-navigation/lib/styles/index.css';
+
+// Inline BoundingBoxOverlay component for document viewer
+interface BoundingBoxOverlayProps {
+  regions: any[];
+  documentDimensions: { width: number; height: number };
+  highlightedRegion?: { id: string; type: string } | null;
+  onRegionClick?: (regionId: string, regionType: string) => void;
+}
+
+const BoundingBoxOverlay = ({ regions, documentDimensions, highlightedRegion, onRegionClick }: BoundingBoxOverlayProps) => {
+  const getRegionStyle = (region: any) => {
+    const isHighlighted = highlightedRegion?.id === region.id;
+    const baseOpacity = isHighlighted ? 0.4 : 0.2;
+    const confidence = region.confidence || 0.8;
+    
+    const colors = {
+      block: `rgba(34, 197, 94, ${baseOpacity * confidence})`, // green-500
+      table: `rgba(59, 130, 246, ${baseOpacity * confidence})`, // blue-500  
+      line: `rgba(168, 85, 247, ${baseOpacity * confidence})`, // purple-500
+      word: `rgba(249, 115, 22, ${baseOpacity * confidence})`, // orange-500
+    };
+
+    const borderColors = {
+      block: 'rgb(34, 197, 94)', // green-500
+      table: 'rgb(59, 130, 246)', // blue-500
+      line: 'rgb(168, 85, 247)', // purple-500
+      word: 'rgb(249, 115, 22)', // orange-500
+    };
+
+    return {
+      backgroundColor: colors[region.type as keyof typeof colors] || colors.block,
+      border: `2px solid ${borderColors[region.type as keyof typeof borderColors] || borderColors.block}`,
+      borderRadius: '2px',
+      boxShadow: isHighlighted ? '0 0 10px rgba(59, 130, 246, 0.5)' : 'none',
+    };
+  };
+
+  return (
+    <div className="absolute inset-0 pointer-events-none">
+      {regions.map((region) => (
+        <div
+          key={region.id}
+          className={`absolute transition-all duration-300 cursor-pointer hover:opacity-80 group pointer-events-auto ${
+            highlightedRegion?.id === region.id ? 'animate-pulse' : ''
+          }`}
+          style={{
+            left: `${region.bbox.x * 100}%`,
+            top: `${region.bbox.y * 100}%`,
+            width: `${region.bbox.width * 100}%`,
+            height: `${region.bbox.height * 100}%`,
+            ...getRegionStyle(region),
+          }}
+          onClick={() => onRegionClick?.(region.id, region.type)}
+          title={`${region.type}: ${region.content.substring(0, 100)}${region.content.length > 100 ? '...' : ''} (${Math.round((region.confidence || 0) * 100)}%)`}
+          data-testid={`overlay-${region.type}-${region.id}`}
+        >
+          {/* Region type indicator */}
+          <div className="absolute top-0 left-0 bg-blue-600 text-white text-xs px-1 py-0.5 rounded-br opacity-0 group-hover:opacity-100 transition-opacity">
+            {region.type} {region.confidence && `(${Math.round(region.confidence * 100)}%)`}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export default function DocumentPreview() {
   const { documentId } = useParams<{ documentId: string }>();
@@ -28,6 +94,7 @@ export default function DocumentPreview() {
   const [outputFormat, setOutputFormat] = useState<'markdown' | 'json'>('markdown');
   const [highlightedRegion, setHighlightedRegion] = useState<{ id: string; type: string } | null>(null);
   const [documentDimensions, setDocumentDimensions] = useState({ width: 0, height: 0 });
+  const [showBoundingBoxes, setShowBoundingBoxes] = useState(false);
   
   // Create the page navigation plugin
   const pageNavigationPluginInstance = pageNavigationPlugin();
@@ -123,6 +190,56 @@ export default function DocumentPreview() {
       title: "Region Located",
       description: `Coordinates: (${bbox.x.toFixed(3)}, ${bbox.y.toFixed(3)})`,
     });
+  };
+
+  // Handle showing bounding boxes on main document viewer
+  const handleShowBoundingBoxes = () => {
+    setShowBoundingBoxes(true);
+    toast({
+      title: "Visual grounding enabled",
+      description: "Bounding boxes are now visible on the document",
+    });
+  };
+
+  // Extract regions from extraction result for overlay
+  const extractRegionsForOverlay = () => {
+    if (!latestJob?.result) return [];
+    
+    const result = latestJob.result as ExtractionResult;
+    const intermediateRep = result.intermediate_representation || result.ir;
+    if (!intermediateRep?.pages) return [];
+
+    const regions: any[] = [];
+    const page = intermediateRep.pages[0]; // Use first page for now
+    if (!page) return [];
+
+    // Add blocks (main content regions)
+    if (page.blocks) {
+      page.blocks.forEach((block: any, index: number) => {
+        regions.push({
+          id: `block-${index}`,
+          type: 'block',
+          bbox: block.bbox,
+          content: block.lines?.map((l: any) => l.words?.map((w: any) => w.text).join(' ')).join('\n') || '',
+          confidence: block.confidence || 0.8,
+        });
+      });
+    }
+
+    // Add tables (high priority)
+    if (page.tables) {
+      page.tables.forEach((table: any, index: number) => {
+        regions.push({
+          id: `table-${index}`,
+          type: 'table',
+          bbox: table.bbox,
+          content: `Table (${table.rows}x${table.cols})`,
+          confidence: table.confidence || 0.9,
+        });
+      });
+    }
+
+    return regions;
   };
 
   // Get document dimensions (you might want to calculate this from the actual document)
@@ -440,22 +557,60 @@ export default function DocumentPreview() {
           </div>
 
           {/* Document Display */}
-          <div className="flex-1 overflow-auto bg-gray-100 p-4" data-testid="document-viewer">
+          <div className="flex-1 overflow-auto bg-gray-100 p-4 relative" data-testid="document-viewer">
             {document.mimeType === 'application/pdf' ? (
-              <div style={{ height: 'calc(100vh - 12rem)' }}>
+              <div style={{ height: 'calc(100vh - 12rem)' }} className="relative">
                 <Viewer
                   fileUrl={getDocumentUrl(document)}
                   plugins={[pageNavigationPluginInstance]}
                 />
+                
+                {/* Bounding Box Overlay for PDF */}
+                {showBoundingBoxes && latestJob?.status === 'completed' && (
+                  <div className="absolute inset-0 pointer-events-none">
+                    <BoundingBoxOverlay 
+                      regions={extractRegionsForOverlay()}
+                      documentDimensions={getDocumentDimensions()}
+                      highlightedRegion={highlightedRegion}
+                      onRegionClick={(regionId, regionType) => {
+                        setHighlightedRegion({ id: regionId, type: regionType });
+                        toast({
+                          title: "Region selected",
+                          description: `Highlighted ${regionType} region`,
+                        });
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="flex items-center justify-center h-full">
+              <div className="flex items-center justify-center h-full relative">
                 <img
                   src={getDocumentUrl(document)}
                   alt={document.originalName}
                   className="max-w-full max-h-full object-contain"
                   data-testid="image-document"
+                  onLoad={(e) => {
+                    const img = e.target as HTMLImageElement;
+                    setDocumentDimensions({ width: img.naturalWidth, height: img.naturalHeight });
+                  }}
                 />
+                
+                {/* Bounding Box Overlay for Images */}
+                {showBoundingBoxes && latestJob?.status === 'completed' && (
+                  <BoundingBoxOverlay 
+                    regions={extractRegionsForOverlay()}
+                    documentDimensions={documentDimensions}
+                    highlightedRegion={highlightedRegion}
+                    onRegionClick={(regionId, regionType) => {
+                      setHighlightedRegion({ id: regionId, type: regionType });
+                      toast({
+                        title: "Region selected",
+                        description: `Highlighted ${regionType} region`,
+                      });
+                    }}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -481,53 +636,70 @@ export default function DocumentPreview() {
 
             <TabsContent value="parse" className="flex-1 flex flex-col m-0">
               <div className="p-4 space-y-4 flex-1 overflow-auto">
-                {/* Format Selection */}
-                <div className="flex space-x-2">
+                {/* Controls */}
+                <div className="flex items-center justify-between">
+                  <div className="flex space-x-2">
+                    <Button
+                      variant={outputFormat === 'markdown' ? 'default' : 'outline'}
+                      size="sm"
+                      onClick={() => setOutputFormat('markdown')}
+                      data-testid="button-format-markdown"
+                    >
+                      Markdown
+                    </Button>
+                    <Button
+                      variant={outputFormat === 'json' ? 'default' : 'outline'}
+                      size="sm"
+                      onClick={() => setOutputFormat('json')}
+                      data-testid="button-format-json"
+                    >
+                      JSON
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleCopyToClipboard}
+                      data-testid="button-copy"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </Button>
+                  </div>
+                  
+                  {/* Visual Grounding Toggle */}
                   <Button
-                    variant={outputFormat === 'markdown' ? 'default' : 'outline'}
+                    variant={showBoundingBoxes ? 'default' : 'outline'}
                     size="sm"
-                    onClick={() => setOutputFormat('markdown')}
-                    data-testid="button-format-markdown"
+                    onClick={() => {
+                      setShowBoundingBoxes(!showBoundingBoxes);
+                      toast({
+                        title: showBoundingBoxes ? "Visual grounding disabled" : "Visual grounding enabled",
+                        description: showBoundingBoxes ? "Bounding boxes are now hidden" : "Click on data below to highlight regions in document",
+                      });
+                    }}
+                    data-testid="button-toggle-bboxes"
+                    className="gap-2"
                   >
-                    Markdown
-                  </Button>
-                  <Button
-                    variant={outputFormat === 'json' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => setOutputFormat('json')}
-                    data-testid="button-format-json"
-                  >
-                    JSON
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleCopyToClipboard}
-                    data-testid="button-copy"
-                  >
-                    <Copy className="w-4 h-4" />
+                    <Target className="w-4 h-4" />
+                    {showBoundingBoxes ? 'Hide Regions' : 'Show Regions'}
                   </Button>
                 </div>
 
-                {/* Extraction Results */}
-                <Card>
-                  <CardContent className="p-4">
-                    {latestJob?.status === 'completed' && latestJob.result ? (
-                      <div data-testid="extraction-content">
-                        {renderExtractionResults(latestJob.result as ExtractionResult)}
-                      </div>
-                    ) : latestJob?.status === 'processing' ? (
-                      <div className="text-center py-8 text-muted-foreground" data-testid="processing-status">
-                        <div className="animate-spin w-6 h-6 border-2 border-primary border-t-transparent rounded-full mx-auto mb-2"></div>
-                        Processing document...
-                      </div>
-                    ) : (
+                {/* Enhanced Extraction Results with Visual Grounding */}
+                {latestJob?.id ? (
+                  <ExtractionResults 
+                    jobId={latestJob.id}
+                    onRegionHighlight={handleRegionHighlight}
+                    onShowBoundingBoxes={handleShowBoundingBoxes}
+                  />
+                ) : (
+                  <Card>
+                    <CardContent className="p-4">
                       <div className="text-center py-8 text-muted-foreground" data-testid="no-results">
                         No extraction results available
                       </div>
-                    )}
-                  </CardContent>
-                </Card>
+                    </CardContent>
+                  </Card>
+                )}
               </div>
             </TabsContent>
 

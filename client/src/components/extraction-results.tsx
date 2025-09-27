@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Eye, Download, Loader2 } from "lucide-react";
+import { Eye, Download, Loader2, Target } from "lucide-react";
 import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,9 +13,15 @@ import RealTimeBoundingBoxViewer from "./real-time-bounding-box-viewer";
 
 interface ExtractionResultsProps {
   jobId: string;
+  onRegionHighlight?: (regionId: string | null, regionType: string) => void;
+  onShowBoundingBoxes?: () => void;
 }
 
-export default function ExtractionResults({ jobId }: ExtractionResultsProps) {
+export default function ExtractionResults({ 
+  jobId, 
+  onRegionHighlight, 
+  onShowBoundingBoxes 
+}: ExtractionResultsProps) {
   const { toast } = useToast();
   const [activeFormat, setActiveFormat] = useState<'json' | 'csv' | 'markdown'>('json');
 
@@ -242,9 +248,26 @@ export default function ExtractionResults({ jobId }: ExtractionResultsProps) {
                   <h3 className="font-semibold text-lg">## Detected Objects</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {result.objects.map((obj, objIndex) => (
-                      <div key={objIndex} className="border border-border rounded-md p-3 bg-muted/50" data-testid={`object-${objIndex}`}>
+                      <div 
+                        key={objIndex} 
+                        className="border border-border rounded-md p-3 bg-muted/50 cursor-pointer hover:bg-muted/70 transition-colors group" 
+                        data-testid={`object-${objIndex}`}
+                        onClick={() => {
+                          if (onRegionHighlight) {
+                            onRegionHighlight(`object-${objIndex}`, 'object');
+                          }
+                          if (onShowBoundingBoxes) {
+                            onShowBoundingBoxes();
+                          }
+                          toast({
+                            title: "Region highlighted",
+                            description: `Showing location of "${obj.label}" in document`,
+                          });
+                        }}
+                        title="Click to highlight this object in the document"
+                      >
                         <div className="flex items-center justify-between mb-2">
-                          <span className="font-medium text-foreground">{obj.label}</span>
+                          <span className="font-medium text-foreground group-hover:text-blue-600">{obj.label}</span>
                           <span className="text-sm text-muted-foreground">{Math.round(obj.confidence * 100)}%</span>
                         </div>
                         {obj.category && (
@@ -257,6 +280,10 @@ export default function ExtractionResults({ jobId }: ExtractionResultsProps) {
                             {obj.description}
                           </div>
                         )}
+                        <div className="mt-2 opacity-0 group-hover:opacity-100 transition-opacity text-xs text-blue-600 flex items-center gap-1">
+                          <Target className="w-3 h-3" />
+                          Click to locate in document
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -264,13 +291,35 @@ export default function ExtractionResults({ jobId }: ExtractionResultsProps) {
               )}
               {/* Tables from other modes */}
               {result.tables && result.tables.map((table, index) => (
-                <div key={index}>
-                  {table.title && <h3 className="font-semibold text-lg">## {table.title}</h3>}
-                  {table.confidence && (
-                    <p className="text-sm text-muted-foreground italic">
-                      *Confidence: {Math.round(table.confidence * 100)}%*
-                    </p>
-                  )}
+                <div key={index} className="group">
+                  <div 
+                    className="cursor-pointer hover:bg-muted/30 p-2 rounded transition-colors"
+                    onClick={() => {
+                      if (onRegionHighlight) {
+                        onRegionHighlight(`table-${index}`, 'table');
+                      }
+                      if (onShowBoundingBoxes) {
+                        onShowBoundingBoxes();
+                      }
+                      toast({
+                        title: "Table highlighted",
+                        description: `Showing location of "${table.title || `Table ${index + 1}`}" in document`,
+                      });
+                    }}
+                    title="Click to highlight this table in the document"
+                  >
+                    {table.title && (
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-semibold text-lg group-hover:text-blue-600">## {table.title}</h3>
+                        <Target className="w-4 h-4 text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </div>
+                    )}
+                    {table.confidence && (
+                      <p className="text-sm text-muted-foreground italic">
+                        *Confidence: {Math.round(table.confidence * 100)}%*
+                      </p>
+                    )}
+                  </div>
                   {table.data && table.data.length > 0 && (
                     <div className="overflow-x-auto">
                       <table className="min-w-full border border-border">
@@ -285,7 +334,23 @@ export default function ExtractionResults({ jobId }: ExtractionResultsProps) {
                         </thead>
                         <tbody>
                           {table.data.slice(0, 3).map((row, rowIndex) => (
-                            <tr key={rowIndex}>
+                            <tr 
+                              key={rowIndex}
+                              className="hover:bg-blue-50 dark:hover:bg-blue-950 cursor-pointer transition-colors"
+                              onClick={() => {
+                                if (onRegionHighlight) {
+                                  onRegionHighlight(`table-${index}-row-${rowIndex}`, 'table');
+                                }
+                                if (onShowBoundingBoxes) {
+                                  onShowBoundingBoxes();
+                                }
+                                toast({
+                                  title: "Table row highlighted",
+                                  description: `Showing location in document`,
+                                });
+                              }}
+                              title="Click to highlight this table row in the document"
+                            >
                               {Object.values(row).map((cell, cellIndex) => (
                                 <td key={cellIndex} className="border border-border px-2 py-1">
                                   {String(cell)}
